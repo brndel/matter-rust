@@ -552,6 +552,31 @@ impl Node {
         Ok(acc.finish())
     }
 
+    /// Read attributes (concrete or wildcard paths). Returns the device's
+    /// `(path, value)` reports keyed by the concrete paths it reports. Values
+    /// are raw [`Value`]; decode them with `matter-clusters` codecs.
+    ///
+    /// A wildcard read (e.g. [`ReadPath::all`]) whose response spans multiple
+    /// `ReportData` chunks is reassembled transparently — every chunk is
+    /// solicited and merged through [`ReportAccumulator`], so the result is the
+    /// device's complete attribute set, not just the first chunk.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ControllerStopped`], any connect/transport error, or
+    /// [`Error::InteractionModel`] if a response chunk cannot be parsed.
+    pub async fn read_tlv(&self, paths: &[ReadPath]) -> Result<Vec<(AttributePath, Vec<u8>)>, Error> {
+        let req = build_read_request_paths(paths);
+        // Chunks arrive already parsed (the actor's receive path parses each
+        // `ReportData` exactly once); merge them without re-walking the TLV.
+        let chunks = self.round_trip_chunked(req).await?;
+        let mut acc = ReportAccumulator::new();
+        for chunk in chunks {
+            acc.push(chunk)?;
+        }
+        Ok(acc.finish_tlv())
+    }
+
     /// Read events for the given (concrete or wildcard) event paths, optionally
     /// filtered to events with number `>= event_min` (via [`EventFilter`]).
     /// Returns every reported [`EventReport`] in wire order, reassembled across
@@ -712,6 +737,35 @@ impl Node {
         path: CommandPath,
         fields_tlv: Vec<u8>,
     ) -> Result<InvokeResult, Error> {
+        let resp = self.invoke_tlv_result_tlv(path, fields_tlv).await?;
+
+        match parse_invoke_response(&resp)? {
+            InvokeResponse::Status(s) => Ok(InvokeResult::Status(s)),
+            InvokeResponse::Command { path, fields_tlv } => Ok(InvokeResult::Data {
+                path,
+                fields: tlv_to_value(&fields_tlv)?,
+            }),
+        }
+    }
+
+    /// Invoke a command with **pre-encoded** TLV command fields — e.g. the
+    /// `Vec<u8>` returned by
+    /// `matter_clusters::gen::<cluster>::encode_<command>()` — passed straight
+    /// into the wire payload, avoiding a decode-then-re-encode round trip
+    /// through [`Value`].
+    ///
+    /// `fields_tlv` must be the TLV-encoded command fields structure (an
+    /// anonymous-tagged struct), exactly what the generated `encode_*` helpers
+    /// produce; pass the empty-structure encoding for a no-field command.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read`].
+    pub async fn invoke_tlv_result_tlv(
+        &self,
+        path: CommandPath,
+        fields_tlv: Vec<u8>,
+    ) -> Result<Vec<u8>, Error> {
         let plain = build_invoke_request(path, &fields_tlv);
         let resp = self
             .action(
@@ -721,13 +775,8 @@ impl Node {
                 vec![(path.cluster, path.command)],
             )
             .await?;
-        match parse_invoke_response(&resp)? {
-            InvokeResponse::Status(s) => Ok(InvokeResult::Status(s)),
-            InvokeResponse::Command { path, fields_tlv } => Ok(InvokeResult::Data {
-                path,
-                fields: tlv_to_value(&fields_tlv)?,
-            }),
-        }
+
+        Ok(resp)
     }
 
     /// Like [`invoke`](Self::invoke) but always performs a **timed** interaction
@@ -764,6 +813,33 @@ impl Node {
         fields_tlv: Vec<u8>,
         timeout_ms: Option<u16>,
     ) -> Result<InvokeResult, Error> {
+        let resp = self
+            .invoke_timed_tlv_result_tlv(path, fields_tlv, timeout_ms)
+            .await?;
+
+        match parse_invoke_response(&resp)? {
+            InvokeResponse::Status(s) => Ok(InvokeResult::Status(s)),
+            InvokeResponse::Command { path, fields_tlv } => Ok(InvokeResult::Data {
+                path,
+                fields: tlv_to_value(&fields_tlv)?,
+            }),
+        }
+    }
+
+    /// Like [`invoke_tlv_result_tlv`](Self::invoke_tlv_result_tlv) (pre-encoded TLV fields) but always
+    /// performs a **timed** interaction, mirroring
+    /// [`invoke_timed`](Self::invoke_timed). `timeout_ms` defaults to
+    /// [`TIMED_DEFAULT_MS`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::invoke_tlv_result_tlv`].
+    pub async fn invoke_timed_tlv_result_tlv(
+        &self,
+        path: CommandPath,
+        fields_tlv: Vec<u8>,
+        timeout_ms: Option<u16>,
+    ) -> Result<Vec<u8>, Error> {
         let payload = build_invoke_request_timed(path, &fields_tlv);
         let resp = self
             .round_trip_timed(
@@ -772,13 +848,8 @@ impl Node {
                 payload,
             )
             .await?;
-        match parse_invoke_response(&resp)? {
-            InvokeResponse::Status(s) => Ok(InvokeResult::Status(s)),
-            InvokeResponse::Command { path, fields_tlv } => Ok(InvokeResult::Data {
-                path,
-                fields: tlv_to_value(&fields_tlv)?,
-            }),
-        }
+
+        Ok(resp)
     }
 
     /// Trigger `AnnounceOTAProvider` on this device's

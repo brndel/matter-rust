@@ -7,7 +7,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
-use matter_codec::Value;
+use matter_codec::{Tag, TlvWriter, Value};
 
 use crate::error::ImError;
 use crate::path::AttributePath;
@@ -264,10 +264,32 @@ impl ReportAccumulator {
     #[must_use]
     pub fn finish(mut self) -> Vec<(AttributePath, Value)> {
         let mut out = Vec::with_capacity(self.order.len());
-        for path in std::mem::take(&mut self.order) {
+        for path in self.order {
             let key = (path.endpoint, path.cluster, path.attribute);
             if let Some(slot) = self.slots.remove(&key) {
                 out.push((path, slot.value));
+            }
+        }
+        out
+    }
+
+    /// Consume the accumulator, yielding `(path, tlv-value)` in first-seen order.
+    ///
+    /// Like [`finish`](Self::finish) but maps every `Value` to `Vec<u8>`
+    /// using [`TlvWriter::write_value`] with `Tag::Anonymous`.
+    #[must_use]
+    pub fn finish_tlv(mut self) -> Vec<(AttributePath, Vec<u8>)> {
+        let mut out = Vec::with_capacity(self.order.len());
+        for path in self.order {
+            let key = (path.endpoint, path.cluster, path.attribute);
+            if let Some(slot) = self.slots.remove(&key) {
+                let mut bytes = Vec::with_capacity(estimate_value_bytes(&slot.value));
+                let mut writer = TlvWriter::new(&mut bytes);
+                writer
+                    .write_value(Tag::Anonymous, &slot.value)
+                    .expect("infallible: Vec-backed TlvWriter");
+
+                out.push((path, bytes));
             }
         }
         out
