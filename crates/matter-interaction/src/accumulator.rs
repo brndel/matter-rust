@@ -275,8 +275,7 @@ impl ReportAccumulator {
 
     /// Consume the accumulator, yielding `(path, value, data-version)` in first-seen order.
     ///
-    /// Like [`finish`](Self::finish) but maps every `Value` to `Vec<u8>`
-    /// using [`TlvWriter::write_value`] with `Tag::Anonymous`.
+    /// See [`finish`](Self::finish) for more details.
     #[must_use]
     pub fn finish_with_version(mut self) -> Vec<(AttributePath, Value, Option<u32>)> {
         let mut out = Vec::with_capacity(self.order.len());

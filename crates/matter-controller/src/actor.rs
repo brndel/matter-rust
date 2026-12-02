@@ -1043,7 +1043,7 @@ impl ReportReassembler {
     fn push_parsed(
         &mut self,
         rd: matter_interaction::ReportData,
-    ) -> Option<Vec<(matter_interaction::AttributePath, matter_codec::Value)>> {
+    ) -> Option<Vec<(matter_interaction::AttributePath, matter_codec::Value, Option<u32>)>> {
         let more = rd.more_chunked_messages;
         if self.acc.push(rd).is_err() {
             // The accumulator's total-size ceiling was hit (a peer streaming an
@@ -1056,7 +1056,7 @@ impl ReportReassembler {
         }
         if !more {
             self.pending_chunks = 0;
-            return Some(std::mem::take(&mut self.acc).finish());
+            return Some(std::mem::take(&mut self.acc).finish_with_version());
         }
         self.pending_chunks += 1;
         if self.pending_chunks > MAX_SUB_CHUNKS {
@@ -1076,7 +1076,7 @@ impl ReportReassembler {
     fn push(
         &mut self,
         payload: &[u8],
-    ) -> Option<Vec<(matter_interaction::AttributePath, matter_codec::Value)>> {
+    ) -> Option<Vec<(matter_interaction::AttributePath, matter_codec::Value, Option<u32>)>> {
         // Drop a malformed chunk; keep prior accumulation.
         let rd = matter_interaction::parse_report_data(payload).ok()?;
         self.push_parsed(rd)
@@ -6781,11 +6781,11 @@ impl<T: AsyncDatagram, D: Discovery> Actor<T, D> {
         // same bytes inside `push`.
         if !consumer_gone {
             if let Some(attrs) = entry.reassembler.push_parsed(rd) {
-                for (path, value) in attrs {
+                for (path, value, version) in attrs {
                     // try_send: never blocks the actor loop. A full buffer drops the
                     // report and counts it (surfaced later as a coalesced `Lagged`);
                     // a closed receiver means the consumer is gone — reap the sub.
-                    if !entry.tx.try_send_report(AttributeReport { path, value }) {
+                    if !entry.tx.try_send_report(AttributeReport { path, value, version }) {
                         consumer_gone = true;
                         break;
                     }
@@ -7149,10 +7149,10 @@ impl<T: AsyncDatagram, D: Discovery> Actor<T, D> {
                 }
             }
             if let Some(attrs) = priming.push_parsed(rd) {
-                for (path, value) in attrs {
+                for (path, value, version) in attrs {
                     // Priming reports are bounded the same way as steady-state
                     // ones: try_send, drop+count on a full buffer.
-                    if !report_tx.try_send_report(AttributeReport { path, value }) {
+                    if !report_tx.try_send_report(AttributeReport { path, value, version }) {
                         break;
                     }
                 }
@@ -15471,6 +15471,7 @@ mod tests {
                 attribute: u32::try_from(seq).unwrap_or(u32::MAX),
             },
             value: matter_codec::Value::Bool(true),
+            version: None,
         }
     }
 

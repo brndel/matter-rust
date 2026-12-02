@@ -18,6 +18,8 @@ pub struct AttributeReport {
     pub path: AttributePath,
     /// The new value.
     pub value: Value,
+    /// The data version of the new value.
+    pub version: Option<u32>,
 }
 
 /// An event from a live [`Subscription`].
