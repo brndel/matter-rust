@@ -554,7 +554,7 @@ impl Node {
 
     /// Read attributes (concrete or wildcard paths). Returns the device's
     /// `(path, value)` reports keyed by the concrete paths it reports. Values
-    /// are raw [`Value`]; decode them with `matter-clusters` codecs.
+    /// are raw [`Value`] encoded as [`Vec<u8>`] using tlv encoding; decode them with `matter-clusters` codecs.
     ///
     /// A wildcard read (e.g. [`ReadPath::all`]) whose response spans multiple
     /// `ReportData` chunks is reassembled transparently — every chunk is
@@ -575,6 +575,31 @@ impl Node {
             acc.push(chunk)?;
         }
         Ok(acc.finish_tlv())
+    }
+    /// Read attributes (concrete or wildcard paths). Returns the device's
+    /// `(path, value, data-version)` reports keyed by the concrete paths it reports. Values
+    /// are raw [`Value`] encoded as [`Vec<u8>`] using tlv encoding; decode them with `matter-clusters` codecs.
+    ///
+    /// 
+    /// A wildcard read (e.g. [`ReadPath::all`]) whose response spans multiple
+    /// `ReportData` chunks is reassembled transparently — every chunk is
+    /// solicited and merged through [`ReportAccumulator`], so the result is the
+    /// device's complete attribute set, not just the first chunk.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ControllerStopped`], any connect/transport error, or
+    /// [`Error::InteractionModel`] if a response chunk cannot be parsed.
+    pub async fn read_tlv_with_version(&self, paths: &[ReadPath]) -> Result<Vec<(AttributePath, Vec<u8>, Option<u32>)>, Error> {
+        let req = build_read_request_paths(paths);
+        // Chunks arrive already parsed (the actor's receive path parses each
+        // `ReportData` exactly once); merge them without re-walking the TLV.
+        let chunks = self.round_trip_chunked(req).await?;
+        let mut acc = ReportAccumulator::new();
+        for chunk in chunks {
+            acc.push(chunk)?;
+        }
+        Ok(acc.finish_tlv_with_version())
     }
 
     /// Read events for the given (concrete or wildcard) event paths, optionally

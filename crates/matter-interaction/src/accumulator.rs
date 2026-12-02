@@ -273,6 +273,22 @@ impl ReportAccumulator {
         out
     }
 
+    /// Consume the accumulator, yielding `(path, value, data-version)` in first-seen order.
+    ///
+    /// Like [`finish`](Self::finish) but maps every `Value` to `Vec<u8>`
+    /// using [`TlvWriter::write_value`] with `Tag::Anonymous`.
+    #[must_use]
+    pub fn finish_with_version(mut self) -> Vec<(AttributePath, Value, Option<u32>)> {
+        let mut out = Vec::with_capacity(self.order.len());
+        for path in self.order {
+            let key = (path.endpoint, path.cluster, path.attribute);
+            if let Some(slot) = self.slots.remove(&key) {
+                out.push((path, slot.value, slot.version));
+            }
+        }
+        out
+    }
+
     /// Consume the accumulator, yielding `(path, tlv-value)` in first-seen order.
     ///
     /// Like [`finish`](Self::finish) but maps every `Value` to `Vec<u8>`
@@ -290,6 +306,29 @@ impl ReportAccumulator {
                     .expect("infallible: Vec-backed TlvWriter");
 
                 out.push((path, bytes));
+            }
+        }
+        out
+    }
+
+
+    /// Consume the accumulator, yielding `(path, tlv-value, data-version)` in first-seen order.
+    ///
+    /// Like [`finish`](Self::finish) but maps every `Value` to `Vec<u8>`
+    /// using [`TlvWriter::write_value`] with `Tag::Anonymous`.
+    #[must_use]
+    pub fn finish_tlv_with_version(mut self) -> Vec<(AttributePath, Vec<u8>, Option<u32>)> {
+        let mut out = Vec::with_capacity(self.order.len());
+        for path in self.order {
+            let key = (path.endpoint, path.cluster, path.attribute);
+            if let Some(slot) = self.slots.remove(&key) {
+                let mut bytes = Vec::with_capacity(estimate_value_bytes(&slot.value));
+                let mut writer = TlvWriter::new(&mut bytes);
+                writer
+                    .write_value(Tag::Anonymous, &slot.value)
+                    .expect("infallible: Vec-backed TlvWriter");
+
+                out.push((path, bytes, slot.version));
             }
         }
         out
