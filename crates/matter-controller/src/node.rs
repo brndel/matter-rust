@@ -4,11 +4,7 @@ use tokio::sync::oneshot;
 
 use matter_codec::{Tag, TlvReader, TlvWriter, Value};
 use matter_interaction::{
-    build_invoke_request, build_invoke_request_timed, build_list_write_chunks,
-    build_read_request_full, build_read_request_paths, build_write_request,
-    build_write_request_timed, parse_invoke_response, parse_write_response, AttributePath,
-    AttributeWriteRequest, CommandPath, EventFilter, EventPath, EventReport, ImStatus,
-    InvokeResponse, ReadPath, ReportAccumulator, ReportData,
+    AttributePath, AttributeWriteRequest, CommandPath, EventFilter, EventPath, EventReport, ImStatus, InvokeResponse, ReadPath, ReportAccumulator, ReportData, build_invoke_request, build_invoke_request_batch, build_invoke_request_timed, build_list_write_chunks, build_read_request_full, build_read_request_paths, build_write_request, build_write_request_timed, parse_invoke_response, parse_write_response,
 };
 
 use crate::actor::Command;
@@ -798,6 +794,37 @@ impl Node {
                 plain,
                 Box::new(move || build_invoke_request_timed(path, &fields_tlv)),
                 vec![(path.cluster, path.command)],
+            )
+            .await?;
+
+        Ok(resp)
+    }
+
+
+    /// Invoke a command with **pre-encoded** TLV command fields — e.g. the
+    /// `Vec<u8>` returned by
+    /// `matter_clusters::gen::<cluster>::encode_<command>()` — passed straight
+    /// into the wire payload, avoiding a decode-then-re-encode round trip
+    /// through [`Value`].
+    ///
+    /// `fields_tlv` must be the TLV-encoded command fields structure (an
+    /// anonymous-tagged struct), exactly what the generated `encode_*` helpers
+    /// produce; pass the empty-structure encoding for a no-field command.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read`].
+    pub async fn invoke_batch_tlv_result_tlv(
+        &self,
+        commands: &[(CommandPath, &[u8])]
+    ) -> Result<Vec<u8>, Error> {
+        let plain = build_invoke_request_batch(commands);
+        let resp = self
+            .action(
+                OP_INVOKE_REQUEST,
+                plain,
+                Box::new(move || panic!()),
+                commands.iter().map(|(path, _)| (path.cluster, path.command)).collect(),
             )
             .await?;
 
