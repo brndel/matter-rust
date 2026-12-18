@@ -694,6 +694,44 @@ impl Node {
         Ok(parse_write_response(&resp)?)
     }
 
+    /// Write attributes. Each `&[u8]` is TLV-encoded into the write payload.
+    /// Returns the per-path statuses the device reported.
+    ///
+    /// Timed writes are handled transparently: if the device rejects the write
+    /// with `NEEDS_TIMED_INTERACTION`, the controller retries it as a timed
+    /// interaction and remembers the path so later writes skip the wasted attempt.
+    /// Use [`write_timed`](Self::write_timed) to force the timed path explicitly.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read`], plus [`Error::Codec`] if a value fails to encode.
+    pub async fn write_tlv(
+        &self,
+        writes: &[(AttributePath, &[u8])],
+    ) -> Result<Vec<(AttributePath, ImStatus)>, Error> {
+        let mut reqs = Vec::with_capacity(writes.len());
+        for (path, value) in writes {
+            reqs.push(AttributeWriteRequest {
+                path: *path,
+                value_tlv: value.to_vec(),
+            });
+        }
+        let keys = writes
+            .iter()
+            .map(|(p, _)| (p.cluster, p.attribute))
+            .collect();
+        let plain = build_write_request(&reqs);
+        let resp = self
+            .action(
+                OP_WRITE_REQUEST,
+                plain,
+                Box::new(move || build_write_request_timed(&reqs)),
+                keys,
+            )
+            .await?;
+        Ok(parse_write_response(&resp)?)
+    }
+
     /// Like [`write`](Self::write) but always performs a **timed** interaction:
     /// a `TimedRequest` precedes the write (required by some attributes, e.g.
     /// certain `DoorLock` settings). `timeout_ms` defaults to [`TIMED_DEFAULT_MS`].
